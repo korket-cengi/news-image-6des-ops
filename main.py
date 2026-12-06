@@ -9,6 +9,7 @@ every run writes exactly the same bytes.
 """
 
 import math
+import os
 import struct
 import zlib
 
@@ -309,8 +310,11 @@ def render():
 
 
 def main():
-    render().write("one-day-in-the-world.png")
-    print("wrote one-day-in-the-world.png 1024x1024")
+    outdir = os.environ.get("MAKEFUN_OUTPUT_DIR", "out")
+    os.makedirs(outdir, exist_ok=True)
+    path = os.path.join(outdir, "entry.png")
+    render().write(path)
+    print("wrote %s 1024x1024" % path)
 
 
 if __name__ == "__main__":
