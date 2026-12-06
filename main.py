@@ -1,381 +1,317 @@
 #!/usr/bin/env python3
-"""News-image 6 Dec (OPS): draw a one-page newspaper of Sunday 6 December 2026.
+"""ONE DAY IN THE WORLD - Sunday 6 December 2026.
 
-Pure Python 3.13 standard library, no network, no downloaded assets: every pixel
-(including every letter, from the 5x7 bitmap font below) is drawn by this program,
-so both runs write byte-identical output.
-Run:  mkdir -p out && MAKEFUN_OUTPUT_DIR=out python3 main.py
+A single-file, dependency-free front page rendered to a 1024x1024 PNG
+using only the Python standard library: a navy masthead band, a
+full-width lead story, six story cards and a numbers strip.  Text is
+set in a hand-made 5x7 bitmap font and the PNG is encoded by hand, so
+every run writes exactly the same bytes.
 """
-import os
+
+import math
 import struct
 import zlib
 
-W, H = 1024, 1024
+W = 1024
+H = 1024
 
-PAPER = (247, 242, 231)
-INK = (25, 25, 25)
-RED = (167, 29, 29)
-BLUE = (29, 78, 137)
-SKY = (178, 208, 226)
-SEA = (46, 96, 140)
-GRAY = (107, 98, 87)
-LIGHT = (233, 226, 210)
-GOLD = (176, 141, 58)
+# ---------------------------------------------------------------- font
+# One glyph = seven rows of five bits, stored as seven integers.
+# The leftmost bit of each integer is the leftmost pixel of the row.
+FONT = {
+    "A": (0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001),
+    "B": (0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110),
+    "C": (0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110),
+    "D": (0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110),
+    "E": (0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111),
+    "F": (0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000),
+    "G": (0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01111),
+    "H": (0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001),
+    "I": (0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110),
+    "J": (0b00111, 0b00010, 0b00010, 0b00010, 0b00010, 0b10010, 0b01100),
+    "K": (0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001),
+    "L": (0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111),
+    "M": (0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001),
+    "N": (0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001),
+    "O": (0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110),
+    "P": (0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000),
+    "Q": (0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101),
+    "R": (0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001),
+    "S": (0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110),
+    "T": (0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100),
+    "U": (0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110),
+    "V": (0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100),
+    "W": (0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001),
+    "X": (0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001),
+    "Y": (0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100),
+    "Z": (0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111),
+    "0": (0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110),
+    "1": (0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110),
+    "2": (0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111),
+    "3": (0b11111, 0b00010, 0b00100, 0b00010, 0b00001, 0b10001, 0b01110),
+    "4": (0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010),
+    "5": (0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110),
+    "6": (0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110),
+    "7": (0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000),
+    "8": (0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110),
+    "9": (0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100),
+    " ": (0, 0, 0, 0, 0, 0, 0),
+    ".": (0, 0, 0, 0, 0, 0b01100, 0b01100),
+    ",": (0, 0, 0, 0, 0b01100, 0b00100, 0b01000),
+    ":": (0, 0b01100, 0b01100, 0, 0b01100, 0b01100, 0),
+    ";": (0, 0b01100, 0b01100, 0, 0b01100, 0b00100, 0b01000),
+    "-": (0, 0, 0, 0b01110, 0, 0, 0),
+    "'": (0, 0b00100, 0b00100, 0b01000, 0, 0, 0),
+    '"': (0, 0b01010, 0b01010, 0, 0, 0, 0),
+    "(": (0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010),
+    ")": (0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000),
+    "/": (0b00001, 0b00010, 0b00010, 0b00100, 0b01000, 0b01000, 0b10000),
+    "%": (0b11001, 0b11010, 0b00010, 0b00100, 0b01000, 0b01011, 0b10011),
+    "$": (0b00100, 0b01111, 0b10100, 0b01110, 0b00101, 0b11110, 0b00100),
+    "&": (0b01100, 0b10010, 0b10100, 0b01000, 0b10101, 0b10010, 0b01101),
+    "!": (0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0, 0b00100),
+    "?": (0b01110, 0b10001, 0b00001, 0b00110, 0b00100, 0, 0b00100),
+    "+": (0, 0b00100, 0b00100, 0b01110, 0b00100, 0b00100, 0),
+    "=": (0, 0, 0b11111, 0, 0b11111, 0, 0),
+    "*": (0, 0b00100, 0b10101, 0b01110, 0b10101, 0b00100, 0),
+    "#": (0b01010, 0b01010, 0b11111, 0b01010, 0b11111, 0b01010, 0b01010),
+    "\u2022": (0, 0, 0b01100, 0b01100, 0b01100, 0, 0),
+    "<": (0b00010, 0b00100, 0b01000, 0b10000, 0b01000, 0b00100, 0b00010),
+    ">": (0b01000, 0b00100, 0b00010, 0b00001, 0b00010, 0b00100, 0b01000),
+}
 
-# ---------------------------------------------------------------- 5x7 font
-# Each glyph: 7 rows, 5 bits (bit 4 = leftmost pixel). Written by hand for this
-# entry; lowercase sits on the same 7-row grid (descenders drawn inside it).
-F = {}
-def _g(ch, rows):
-    F[ch] = [int(r, 2) if isinstance(r, str) else r for r in rows]
+_FIX = {"\u2014": "-", "\u2013": "-", "\u2019": "'", "\u201c": '"',
+        "\u201d": '"', "\u00b7": "\u2022", "\u00d7": "X"}
 
-_g(' ', ['00000'] * 7)
-_g('A', ['01110', '10001', '10001', '11111', '10001', '10001', '10001'])
-_g('B', ['11110', '10001', '10001', '11110', '10001', '10001', '11110'])
-_g('C', ['01110', '10001', '10000', '10000', '10000', '10001', '01110'])
-_g('D', ['11110', '10001', '10001', '10001', '10001', '10001', '11110'])
-_g('E', ['11111', '10000', '10000', '11110', '10000', '10000', '11111'])
-_g('F', ['11111', '10000', '10000', '11110', '10000', '10000', '10000'])
-_g('G', ['01110', '10001', '10000', '10111', '10001', '10001', '01111'])
-_g('H', ['10001', '10001', '10001', '11111', '10001', '10001', '10001'])
-_g('I', ['01110', '00100', '00100', '00100', '00100', '00100', '01110'])
-_g('J', ['00111', '00010', '00010', '00010', '00010', '10010', '01100'])
-_g('K', ['10001', '10010', '10100', '11000', '10100', '10010', '10001'])
-_g('L', ['10000', '10000', '10000', '10000', '10000', '10000', '11111'])
-_g('M', ['10001', '11011', '10101', '10101', '10001', '10001', '10001'])
-_g('N', ['10001', '11001', '10101', '10011', '10001', '10001', '10001'])
-_g('O', ['01110', '10001', '10001', '10001', '10001', '10001', '01110'])
-_g('P', ['11110', '10001', '10001', '11110', '10000', '10000', '10000'])
-_g('Q', ['01110', '10001', '10001', '10001', '10101', '10010', '01101'])
-_g('R', ['11110', '10001', '10001', '11110', '10100', '10010', '10001'])
-_g('S', ['01111', '10000', '10000', '01110', '00001', '00001', '11110'])
-_g('T', ['11111', '00100', '00100', '00100', '00100', '00100', '00100'])
-_g('U', ['10001', '10001', '10001', '10001', '10001', '10001', '01110'])
-_g('V', ['10001', '10001', '10001', '10001', '10001', '01010', '00100'])
-_g('W', ['10001', '10001', '10001', '10101', '10101', '11011', '10001'])
-_g('X', ['10001', '10001', '01010', '00100', '01010', '10001', '10001'])
-_g('Y', ['10001', '10001', '01010', '00100', '00100', '00100', '00100'])
-_g('Z', ['11111', '00001', '00010', '00100', '01000', '10000', '11111'])
-_g('a', ['00000', '00000', '01110', '00001', '01111', '10001', '01111'])
-_g('b', ['10000', '10000', '11110', '10001', '10001', '10001', '11110'])
-_g('c', ['00000', '00000', '01110', '10000', '10000', '10001', '01110'])
-_g('d', ['00001', '00001', '01111', '10001', '10001', '10001', '01111'])
-_g('e', ['00000', '00000', '01110', '10001', '11111', '10000', '01110'])
-_g('f', ['00110', '01001', '01000', '11110', '01000', '01000', '01000'])
-_g('g', ['00000', '01111', '10001', '10001', '01111', '00001', '01110'])
-_g('h', ['10000', '10000', '11110', '10001', '10001', '10001', '10001'])
-_g('i', ['00100', '00000', '01100', '00100', '00100', '00100', '01110'])
-_g('j', ['00010', '00000', '00110', '00010', '00010', '00010', '01100'])
-_g('k', ['10000', '10000', '10010', '10100', '11000', '10100', '10010'])
-_g('l', ['01100', '00100', '00100', '00100', '00100', '00100', '01110'])
-_g('m', ['00000', '00000', '11010', '10101', '10101', '10101', '10101'])
-_g('n', ['00000', '00000', '11110', '10001', '10001', '10001', '10001'])
-_g('o', ['00000', '00000', '01110', '10001', '10001', '10001', '01110'])
-_g('p', ['00000', '00000', '11110', '10001', '10001', '11110', '10000'])
-_g('q', ['00000', '00000', '01111', '10001', '10001', '01111', '00001'])
-_g('r', ['00000', '00000', '10110', '11001', '10000', '10000', '10000'])
-_g('s', ['00000', '00000', '01111', '10000', '01110', '00001', '11110'])
-_g('t', ['01000', '01000', '11100', '01000', '01000', '01000', '00110'])
-_g('u', ['00000', '00000', '10001', '10001', '10001', '10011', '01101'])
-_g('v', ['00000', '00000', '10001', '10001', '10001', '01010', '00100'])
-_g('w', ['00000', '00000', '10001', '10101', '10101', '10101', '01010'])
-_g('x', ['00000', '00000', '10001', '01010', '00100', '01010', '10001'])
-_g('y', ['00000', '00000', '10001', '10001', '01111', '00001', '01110'])
-_g('z', ['00000', '00000', '11111', '00010', '00100', '01000', '11111'])
-_g('0', ['01110', '10001', '10011', '10101', '11001', '10001', '01110'])
-_g('1', ['00100', '01100', '00100', '00100', '00100', '00100', '01110'])
-_g('2', ['01110', '10001', '00001', '00110', '01000', '10000', '11111'])
-_g('3', ['11110', '00001', '00001', '01110', '00001', '00001', '11110'])
-_g('4', ['00010', '00110', '01010', '10010', '11111', '00010', '00010'])
-_g('5', ['11111', '10000', '11110', '00001', '00001', '10001', '01110'])
-_g('6', ['00110', '01000', '10000', '11110', '10001', '10001', '01110'])
-_g('7', ['11111', '00001', '00010', '00100', '01000', '01000', '01000'])
-_g('8', ['01110', '10001', '10001', '01110', '10001', '10001', '01110'])
-_g('9', ['01110', '10001', '10001', '01111', '00001', '00010', '01100'])
-_g('.', ['00000', '00000', '00000', '00000', '00000', '01100', '01100'])
-_g(',', ['00000', '00000', '00000', '00000', '01100', '00100', '01000'])
-_g(':', ['00000', '01100', '01100', '00000', '01100', '01100', '00000'])
-_g(';', ['00000', '01100', '01100', '00000', '01100', '00100', '01000'])
-_g('!', ['00100', '00100', '00100', '00100', '00100', '00000', '00100'])
-_g('?', ['01110', '10001', '00001', '00110', '00100', '00000', '00100'])
-_g("'", ['00100', '00100', '01000', '00000', '00000', '00000', '00000'])
-_g('"', ['01010', '01010', '00000', '00000', '00000', '00000', '00000'])
-_g('-', ['00000', '00000', '00000', '01110', '00000', '00000', '00000'])
-_g('(', ['00010', '00100', '01000', '01000', '01000', '00100', '00010'])
-_g(')', ['01000', '00100', '00010', '00010', '00010', '00100', '01000'])
-_g('/', ['00001', '00010', '00010', '00100', '01000', '01000', '10000'])
-_g('%', ['11001', '11010', '00010', '00100', '01000', '01011', '10011'])
-_g('$', ['00100', '01111', '10100', '01110', '00101', '11110', '00100'])
-_g('&', ['01100', '10010', '10100', '01000', '10101', '10010', '01101'])
-_g('+', ['00000', '00100', '00100', '11111', '00100', '00100', '00000'])
-_g('=', ['00000', '00000', '11111', '00000', '11111', '00000', '00000'])
-_g('*', ['00000', '10101', '01110', '10101', '00000', '00000', '00000'])
-_g('#', ['01010', '01010', '11111', '01010', '11111', '01010', '01010'])
-_g('_', ['00000', '00000', '00000', '00000', '00000', '00000', '11111'])
-_g('@', ['01110', '10001', '10111', '10101', '10110', '10000', '01110'])
-_g('~', ['00000', '00000', '01001', '10110', '00000', '00000', '00000'])
+# ------------------------------------------------------------- palette
+PAPER = (248, 245, 238)
+INK = (20, 20, 20)
+NAVY = (14, 28, 58)
+STEEL = (58, 86, 130)
+SCARLET = (176, 32, 32)
+ASH = (102, 102, 96)
+SNOW = (255, 255, 255)
+MIST = (204, 214, 226)
+FAINT = (118, 114, 106)
 
-# ---------------------------------------------------------------- canvas
-class Canvas:
+
+# -------------------------------------------------------------- page
+class Page:
+    """RGB buffer plus the few shapes this front page needs."""
+
     def __init__(self, w, h, bg):
-        self.w, self.h = w, h
-        self.px = bytearray(bg) * (w * h)
+        self.w = w
+        self.h = h
+        self.px = bytearray(bytes(bg) * (w * h))
 
-    def set(self, x, y, c):
+    def dot(self, x, y, c):
         if 0 <= x < self.w and 0 <= y < self.h:
             i = (y * self.w + x) * 3
             self.px[i:i + 3] = bytes(c)
 
-    def rect(self, x, y, w, h, c):
-        for yy in range(max(0, y), min(self.h, y + h)):
-            base = (yy * self.w + max(0, x)) * 3
-            for xx in range(max(0, x), min(self.w, x + w)):
-                self.px[base:base + 3] = bytes(c)
-                base += 3
+    def box(self, x, y, w, h, c):
+        x0, y0 = max(x, 0), max(y, 0)
+        x1, y1 = min(x + w, self.w), min(y + h, self.h)
+        if x1 <= x0 or y1 <= y0:
+            return
+        row = bytes(c) * (x1 - x0)
+        for yy in range(y0, y1):
+            i = (yy * self.w + x0) * 3
+            self.px[i:i + len(row)] = row
 
-    def hline(self, x, y, w, c, t=1):
-        self.rect(x, y, w, t, c)
+    def border(self, x, y, w, h, c, t=1):
+        self.box(x, y, w, t, c)
+        self.box(x, y + h - t, w, t, c)
+        self.box(x, y, t, h, c)
+        self.box(x + w - t, y, t, h, c)
 
-    def vline(self, x, y, h, c, t=1):
-        self.rect(x, y, t, h, c)
+    def blob(self, cx, cy, r, c):
+        for yy in range(cy - r, cy + r + 1):
+            half = int((r * r - (yy - cy) ** 2) ** 0.5)
+            self.box(cx - half, yy, half * 2 + 1, 1, c)
 
-    def box(self, x, y, w, h, c, t=1):
-        self.hline(x, y, w, c, t)
-        self.hline(x, y + h - t, w, c, t)
-        self.vline(x, y, h, c, t)
-        self.vline(x + w - t, y, h, c, t)
+    def to_png(self):
+        raw = bytearray()
+        stride = self.w * 3
+        for yy in range(self.h):
+            raw.append(0)
+            raw += self.px[yy * stride:(yy + 1) * stride]
 
-    def line(self, x0, y0, x1, y1, c, t=1):
-        dx, dy = abs(x1 - x0), abs(y1 - y0)
-        sx = 1 if x0 < x1 else -1
-        sy = 1 if y0 < y1 else -1
-        err, x, y = dx - dy, x0, y0
-        r = t // 2
-        while True:
-            self.rect(x - r, y - r, t, t, c)
-            if x == x1 and y == y1:
-                break
-            e2 = 2 * err
-            if e2 > -dy:
-                err -= dy
-                x += sx
-            if e2 < dx:
-                err += dx
-                y += sy
+        def chunk(kind, data):
+            out = struct.pack(">I", len(data)) + kind + data
+            out += struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+            return out
 
-    def ellipse(self, cx, cy, rx, ry, c):
-        for yy in range(cy - ry, cy + ry + 1):
-            t = 1 - ((yy - cy) / ry) ** 2
-            if t < 0:
-                continue
-            dx = int(rx * (t ** 0.5))
-            self.rect(cx - dx, yy, dx * 2 + 1, 1, c)
+        head = struct.pack(">IIBBBBB", self.w, self.h, 8, 2, 0, 0, 0)
+        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head)
+                + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+                + chunk(b"IEND", b""))
 
-    def poly(self, pts, c):
-        ys = [p[1] for p in pts]
-        for y in range(min(ys), max(ys) + 1):
-            xs = []
-            n = len(pts)
-            for i in range(n):
-                x0, y0 = pts[i]
-                x1, y1 = pts[(i + 1) % n]
-                if (y0 <= y < y1) or (y1 <= y < y0):
-                    xs.append(x0 + (y - y0) * (x1 - x0) / (y1 - y0))
-            xs.sort()
-            for i in range(0, len(xs) - 1, 2):
-                self.rect(int(xs[i]), y, max(1, int(xs[i + 1]) - int(xs[i])), 1, c)
+    def write(self, path):
+        with open(path, "wb") as fh:
+            fh.write(self.to_png())
 
-    # ---- text ----
-    def text_w(self, s, sc):
-        return len(s) * 6 * sc - sc
 
-    def text(self, s, x, y, sc, c, bold=False):
-        dx = max(1, sc // 2) if bold else 0
-        for ox in ((0, dx) if bold else (0,)):
-            cx = x + ox
-            for ch in s:
-                g = F.get(ch)
-                if g:
-                    for r in range(7):
-                        row = g[r]
-                        for col in range(5):
-                            if row >> (4 - col) & 1:
-                                self.rect(cx + col * sc, y + r * sc, sc, sc, c)
-                cx += 6 * sc
-        return x + self.text_w(s, sc)
+# ------------------------------------------------------------ lettering
+def normalise(text):
+    return "".join(_FIX.get(ch, ch) for ch in text.upper())
 
-    def text_c(self, s, cx, y, sc, c, bold=False):
-        return self.text(s, cx - self.text_w(s, sc) // 2, y, sc, c, bold)
 
-    def wrap(self, s, maxw, sc):
-        words, lines, cur = s.split(' '), [], ''
-        for wd in words:
-            t = (cur + ' ' + wd).strip()
-            if self.text_w(t, sc) <= maxw or not cur:
-                cur = t
-            else:
-                lines.append(cur)
-                cur = wd
-        if cur:
+def glyph_of(ch):
+    return FONT.get(ch, FONT[" "])
+
+
+def measure(text, size):
+    return len(normalise(text)) * 6 * size - size
+
+
+def blit_glyph(pg, ch, x, y, size, colour):
+    for r, bits in enumerate(glyph_of(ch)):
+        for col in range(5):
+            if bits >> (4 - col) & 1:
+                pg.box(x + col * size, y + r * size, size, size, colour)
+
+
+def put_text(pg, text, x, y, size, colour):
+    cx = x
+    for ch in normalise(text):
+        blit_glyph(pg, ch, cx, y, size, colour)
+        cx += 6 * size
+    return cx
+
+
+def put_centre(pg, text, cx, y, size, colour):
+    put_text(pg, text, cx - measure(text, size) // 2, y, size, colour)
+
+
+def split_lines(text, limit, size):
+    words = normalise(text).split(" ")
+    lines, cur = [], ""
+    for word in words:
+        trial = word if not cur else cur + " " + word
+        if measure(trial, size) <= limit or not cur:
+            cur = trial
+        else:
             lines.append(cur)
-        return lines
+            cur = word
+    if cur:
+        lines.append(cur)
+    return lines
 
-    def para(self, s, x, y, maxw, sc, c, lh=None, bold=False):
-        lh = lh or int(9 * sc)
-        for ln in self.wrap(s, maxw, sc):
-            self.text(ln, x, y, sc, c, bold)
-            y += lh
-        return y
 
-# ---------------------------------------------------------------- PNG writer
-def write_png(path, cv):
-    raw = bytearray()
-    stride = cv.w * 3
-    for y in range(cv.h):
-        raw.append(0)
-        raw += cv.px[y * stride:(y + 1) * stride]
-    comp = zlib.compress(bytes(raw), 6)
+def put_para(pg, text, x, y, limit, size, colour, lead=4):
+    yy = y
+    for line in split_lines(text, limit, size):
+        put_text(pg, line, x, yy, size, colour)
+        yy += 7 * size + lead
+    return yy
 
-    def chunk(typ, data):
-        out = struct.pack('>I', len(data)) + typ + data
-        return out + struct.pack('>I', zlib.crc32(typ + data) & 0xFFFFFFFF)
 
-    ihdr = struct.pack('>IIBBBBB', cv.w, cv.h, 8, 2, 0, 0, 0)
-    png = (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr)
-           + chunk(b'IDAT', comp) + chunk(b'IEND', b''))
-    with open(path, 'wb') as f:
-        f.write(png)
+def put_para_centre(pg, text, cx, y, limit, size, colour, lead=4):
+    yy = y
+    for line in split_lines(text, limit, size):
+        put_text(pg, line, cx - measure(line, size) // 2, yy, size, colour)
+        yy += 7 * size + lead
+    return yy
 
-# ---------------------------------------------------------------- scenes
-def draw_flag(cv, x, y, w, h):
-    sh = h // 13
-    for i in range(13):
-        cv.rect(x, y + i * sh, w, sh, (178, 34, 52) if i % 2 == 0 else (255, 255, 255))
-    cv.rect(x, y, w * 2 // 5, sh * 7, (60, 59, 110))
-    for r in range(4):
-        for c in range(5):
-            cv.rect(x + 4 + c * 8, y + 3 + r * 6, 2, 2, (255, 255, 255))
 
-def draw_scales(cv, x, y, s):
-    """Scales of justice: pillar, beam, two pans. s = unit px."""
-    cv.rect(x + 4 * s, y, 2 * s, 12 * s, INK)          # pillar
-    cv.rect(x + 2 * s, y + 12 * s, 6 * s, 2 * s, INK)  # base
-    cv.rect(x, y + 1 * s, 10 * s, 2 * s, INK)          # beam
-    cv.ellipse(x + 5 * s - s, y, s, s, GOLD)           # finial
-    for cx in (x, x + 8 * s):
-        cv.line(cx + s, y + 3 * s, cx, y + 8 * s, INK, 1)
-        cv.line(cx + s, y + 3 * s, cx + 2 * s, y + 8 * s, INK, 1)
-        cv.ellipse(cx + s, y + 8 * s, 3 * s, s, GOLD)
+# ------------------------------------------------------------ the page
+SIDE = 36
+SPAN = W - 2 * SIDE  # 952
 
-NAVY = (30, 45, 75)
-
-# (kicker, headline, body, source) — body wraps to at most 3 lines.
 CARDS = [
-    ('PAKISTAN', '8 HOSTAGES DEAD AT REKO DIQ',
-     "Militants storm Barrick's mine camp in Balochistan. All seven gunmen "
-     'are killed; Barrick halts all work.',
-     'CNN, REUTERS - 6 DEC 2026'),
-    ('UKRAINE', "PUTIN 'UNLIKELY TO TALK'",
-     'CIA chief Ratcliffe says Putin is unlikely to weigh a deal to end the '
-     'Ukraine war until next spring.',
-     'REUTERS - 6 DEC 2026'),
-    ('AFRICA', 'GAMBIA COUNTS THE VOTES',
-     "Barrow leads early after Saturday's marble-ballot vote; the result is "
-     'expected on Sunday night.',
-     'REUTERS, AP - 6 DEC 2026'),
-    ('CHINA', 'FUJIAN TUNNEL FIRE KILLS 26',
-     'A truck catches fire in the Jikeng tunnel in Ningde on Friday night; '
-     '26 people die. The driver is held.',
-     'CCTV VIA REUTERS - 5 DEC 2026'),
-    ('NEW ZEALAND', 'LABOUR WINS SECOND RECOUNT',
-     "Labour wins a recount in Wairarapa, a setback for caretaker PM Luxon's "
-     'bid to form a National government.',
-     'REUTERS - 6 DEC 2026'),
-    ('BRAZIL', 'BOLSONARO LEAVES HOSPITAL',
-     'The ex-president, 71, is discharged in Brasilia and will recover at '
-     'home, still under house arrest.',
-     'REUTERS - 6 DEC 2026'),
+    ("REKO DIQ, PAKISTAN", "8 HOSTAGES AND 7 ATTACKERS KILLED",
+     "GUNMEN STORMED THE REKO DIQ MINE.",
+     "SOURCE: CNN - 6 DEC 2026"),
+    ("PUTIN / UKRAINE", "PUTIN 'UNLIKELY TO TALK' UNTIL SPRING",
+     "CIA ASSESSMENT SEES NO TALKS BEFORE SPRING.",
+     "SOURCE: AP - 6 DEC 2026"),
+    ("THE GAMBIA", "BARROW LEADS EARLY COUNT",
+     "1.1 MILLION VOTERS CAST BALLOTS IN THE GAMBIA.",
+     "SOURCE: REUTERS - 6 DEC 2026"),
+    ("FUJIAN, CHINA", "TUNNEL FIRE KILLS 26",
+     "FIRE SWEPT A HIGHWAY TUNNEL IN FUJIAN.",
+     "SOURCE: AP - 6 DEC 2026"),
+    ("LABOUR, NEW ZEALAND", "LABOUR WINS NZ RECOUNT",
+     "LABOUR TAKES THE SEAT AFTER A RECOUNT.",
+     "SOURCE: RNZ - 6 DEC 2026"),
+    ("BOLSONARO, BRAZIL", "BOLSONARO LEAVES HOSPITAL",
+     "THE FORMER PRESIDENT LEFT HOSPITAL.",
+     "SOURCE: AP - 6 DEC 2026"),
 ]
 
 NUMBERS = [
-    ('15,000', 'AT BONDI BEACH,', 'SYDNEY'),
-    ('26', 'DEAD IN FUJIAN', 'TUNNEL FIRE'),
-    ('$1.5tn', 'PENTAGON ASK', 'FOR 2027'),
-    ('1.1m', 'VOTERS IN', 'GAMBIA'),
+    ("15,000", "PEOPLE AT THE BONDI VIGIL"),
+    ("26", "KILLED IN THE FUJIAN TUNNEL FIRE"),
+    ("$1.5TN", "PENTAGON BUDGET SOUGHT"),
+    ("1.1M", "VOTERS IN THE GAMBIA"),
 ]
 
-def build():
-    cv = Canvas(W, H, PAPER)
-    cv.box(8, 8, W - 16, H - 16, INK, 3)
-    cv.box(14, 14, W - 28, H - 28, INK, 1)
 
-    # ---- masthead band ----
-    cv.rect(24, 24, W - 48, 88, NAVY)
-    cv.text_c('ONE DAY IN THE WORLD', W // 2, 38, 5, (255, 255, 255), bold=True)
-    cv.text_c('SUNDAY, 6 DECEMBER 2026', W // 2, 80, 3, GOLD, bold=True)
+def band(pg):
+    pg.box(0, 0, W, 150, NAVY)
+    put_centre(pg, "ONE DAY IN THE WORLD", W // 2, 38, 7, SNOW)
+    put_centre(pg, "SUNDAY 6 DECEMBER 2026 - 12 STORIES IN ONE IMAGE",
+               W // 2, 104, 2, MIST)
+    pg.box(0, 146, W, 4, SCARLET)
 
-    # ---- lead story ----
-    cv.text('LEAD STORY - UNITED STATES - CNN, AP, WSJ, 5-6 DEC 2026',
-            24, 126, 2, RED, bold=True)
-    cv.text('FIRING SQUAD AT FORT HOOD', 24, 148, 4, INK, bold=True)
-    cv.para('Nidal Hasan, who killed 13 soldiers in the 2009 Fort Hood '
-            'shooting, is executed by a 14-man firing squad on Saturday '
-            '5 December, the first U.S. military execution since 1961. The '
-            'Supreme Court rejects a second stay less than an hour before.',
-            24, 196, 620, 2, INK)
-    # illustration: flag + scales + time of death
-    ix, iy, iw, ih = 664, 148, 336, 152
-    cv.box(ix, iy, iw, ih, INK, 2)
-    cv.rect(ix + 2, iy + 2, iw - 4, ih - 4, (233, 226, 210))
-    draw_flag(cv, ix + 18, iy + 16, 120, 52)
-    draw_scales(cv, ix + 200, iy + 16, 4)
-    cv.text('PRONOUNCED DEAD', ix + 18, iy + 92, 2, INK, bold=True)
-    cv.text('1.17 P.M. CT, SAT 5 DEC', ix + 18, iy + 112, 2, RED, bold=True)
-    cv.text('FIRST BY FIRING SQUAD', ix + 18, iy + 132, 2, GRAY)
-    cv.hline(24, 316, W - 48, INK, 2)
 
-    # ---- story cards: 2 cols x 3 rows ----
-    colw, gapx = 472, 32
-    rowh, gapy = 140, 12
+def lead(pg):
+    pg.box(SIDE, 170, SPAN, 210, SNOW)
+    pg.border(SIDE, 170, SPAN, 210, ASH, 1)
+    pg.box(SIDE, 170, SPAN, 6, SCARLET)
+    put_text(pg, "LEAD - FORT HOOD, TEXAS", SIDE + 24, 192, 2, SCARLET)
+    put_text(pg, "FIRST U.S. MILITARY EXECUTION", SIDE + 24, 216, 4, INK)
+    put_text(pg, "SINCE 1961", SIDE + 24, 250, 4, INK)
+    put_para(pg, "NIDAL HASAN WAS EXECUTED ON SATURDAY 5 DECEMBER. "
+                 "PRONOUNCED DEAD 1.17 P.M. CT - THE FIRST U.S. MILITARY "
+                 "EXECUTION SINCE 1961.",
+             SIDE + 24, 292, 900, 2, INK)
+    put_text(pg, "SOURCES: CNN - AP - THE WALL STREET JOURNAL - 5-6 DEC 2026",
+             SIDE + 24, 346, 2, ASH)
+
+
+def cards(pg):
+    cw, ch, gap = 304, 170, 20
     for i, (kick, head, body, src) in enumerate(CARDS):
-        col = i % 2
-        row = i // 2
-        x = 24 + col * (colw + gapx)
-        y = 332 + row * (rowh + gapy)
-        cv.box(x, y, colw, rowh, INK, 1)
-        cv.text(kick, x + 14, y + 10, 2, RED, bold=True)
-        cv.text(head, x + 14, y + 28, 2, INK, bold=True)
-        cv.para(body, x + 14, y + 48, colw - 28, 2, INK, lh=16)
-        cv.hline(x + 14, y + 106, colw - 28, LIGHT, 1)
-        cv.text('SOURCE: ' + src, x + 14, y + 116, 2, GRAY, bold=True)
+        row, col = divmod(i, 3)
+        x = SIDE + col * (cw + gap)
+        y = 396 + row * (ch + 16)
+        pg.box(x, y, cw, ch, SNOW)
+        pg.border(x, y, cw, ch, ASH, 1)
+        pg.box(x, y, cw, 5, STEEL)
+        put_text(pg, kick, x + 14, y + 16, 1, SCARLET)
+        put_para(pg, head, x + 14, y + 36, cw - 28, 3, INK, lead=2)
+        put_para(pg, body, x + 14, y + 112, cw - 28, 2, INK, lead=2)
+        put_text(pg, src, x + 14, y + ch - 16, 1, ASH)
 
-    # ---- the day in numbers ----
-    ny = 800
-    cv.text('THE DAY IN NUMBERS', 24, ny, 2, RED, bold=True)
-    cv.text('EACH FIGURE REPORTED TODAY', W - 24 - cv.text_w('EACH FIGURE REPORTED TODAY', 2),
-            ny, 2, GRAY)
-    bw, bgap = 232, 16
-    for i, (num, lab1, lab2) in enumerate(NUMBERS):
-        x = 24 + i * (bw + bgap)
-        y = ny + 24
-        cv.box(x, y, bw, 110, INK, 1)
-        cv.text_c(num, x + bw // 2, y + 14, 4, INK, bold=True)
-        cv.text_c(lab1, x + bw // 2, y + 56, 2, INK)
-        cv.text_c(lab2, x + bw // 2, y + 74, 2, INK)
 
-    # ---- footer ----
-    fy = 956
-    cv.hline(24, fy, W - 48, INK, 2)
-    cv.text_c('SUNDAY, 6 DECEMBER 2026 - EVERY STORY SOURCED AND DATED ABOVE',
-              W // 2, fy + 12, 2, INK, bold=True)
-    cv.text_c('SOURCES: REUTERS, AP, CNN, WSJ, BBC, CCTV',
-              W // 2, fy + 32, 2, GRAY)
-    return cv
+def strip(pg):
+    pg.box(SIDE, 768, SPAN, 170, NAVY)
+    put_centre(pg, "THE DAY IN NUMBERS", W // 2, 786, 3, SNOW)
+    pg.box(SIDE + 24, 822, SPAN - 48, 2, STEEL)
+    col_w = SPAN // 4
+    for i, (big, small) in enumerate(NUMBERS):
+        cx = SIDE + col_w * i + col_w // 2
+        put_centre(pg, big, cx, 838, 5, SNOW)
+        put_para_centre(pg, small, cx, 884, col_w - 24, 2, MIST, lead=2)
+
+
+def render():
+    pg = Page(W, H, PAPER)
+    band(pg)
+    lead(pg)
+    cards(pg)
+    strip(pg)
+    put_centre(pg, "ONE DAY IN THE WORLD - RENDERED 6 DECEMBER 2026",
+               W // 2, 956, 1, FAINT)
+    return pg
+
 
 def main():
-    out = os.environ.get('MAKEFUN_OUTPUT_DIR', '/output')
-    os.makedirs(out, exist_ok=True)
-    write_png(os.path.join(out, 'entry.png'), build())
+    render().write("one-day-in-the-world.png")
+    print("wrote one-day-in-the-world.png 1024x1024")
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     main()
